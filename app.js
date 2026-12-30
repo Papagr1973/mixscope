@@ -24,6 +24,17 @@ const FREQUENCY_ZONES = [
   { name: "Brilliance", min: 5000, max: 10000, className: "brilliance" },
   { name: "Air", min: 10000, max: Infinity, className: "air" }
 ];
+const SEVERITY_LABELS = { forte: "fort", moyenne: "moyen", légère: "léger" };
+const SEVERITY_CUTS = { légère: "-1 à -2 dB", moyenne: "-2 à -3 dB", forte: "-3 à -5 dB" };
+const ZONE_STARTING_POINTS = {
+  Sub: { center: "40 Hz" },
+  Bass: { center: "90 Hz" },
+  "Low-Mid": { center: "200 Hz" },
+  Mid: { center: "800 Hz" },
+  Presence: { center: "3,5 kHz" },
+  Brilliance: { center: "7 kHz" },
+  Air: { highShelf: true }
+};
 
 function isWav(file) {
   return file.name.toLowerCase().endsWith(".wav") || file.type === "audio/wav";
@@ -427,7 +438,7 @@ function updateAdvice() {
     title.textContent = `${trackRole(finding.first)} + ${trackRole(finding.second)} · ${finding.zone.name}`;
     const severity = document.createElement("span");
     severity.className = `severity severity-${finding.severity}`;
-    severity.textContent = `Masquage ${finding.severity}`;
+    severity.textContent = `Masquage ${SEVERITY_LABELS[finding.severity]}`;
     const proof = document.createElement("p");
     proof.className = "advice-proof";
     proof.textContent = `${trackRole(finding.first)} : ${finding.firstShare.toFixed(1)} % · RMS ${finding.first.metrics.rms}  /  ${trackRole(finding.second)} : ${finding.secondShare.toFixed(1)} % · RMS ${finding.second.metrics.rms}`;
@@ -435,7 +446,11 @@ function updateAdvice() {
     effect.textContent = "Ces pistes peuvent se concurrencer dans cette zone, ce qui risque de rendre le mix moins lisible.";
     const suggestion = document.createElement("p");
     suggestion.className = "advice-suggestion";
-    suggestion.textContent = `Suggestion : dans votre logiciel de mixage, essayez d’alléger légèrement ${trackRole(finding.first)} ou ${trackRole(finding.second)} dans la zone ${finding.zone.name}, puis réécoutez.`;
+    const startingPoint = ZONE_STARTING_POINTS[finding.zone.name];
+    const technique = startingPoint.highShelf
+      ? `un filtre en plateau haut de ${SEVERITY_CUTS[finding.severity]} au-dessus de 10 kHz`
+      : `une cloche d’égalisation de ${SEVERITY_CUTS[finding.severity]} autour de ${startingPoint.center}`;
+    suggestion.textContent = `Comme point de départ, essayez ${technique} (zone ${finding.zone.name}) sur la piste qui doit passer derrière, puis réécoutez.`;
     const actions = document.createElement("div");
     actions.className = "advice-actions";
     for (const [value, label] of [["to-fix", "À corriger"], ["ignored", "Ignorer"]]) {
