@@ -5,6 +5,8 @@ const trackDrop = document.querySelector("#track-drop");
 const customRoleSuggestions = document.querySelector("#custom-role-suggestions");
 const customRoleNames = new Set();
 const trackRecords = [];
+const adviceStates = new Map();
+let nextTrackId = 0;
 let decodeQueue = Promise.resolve();
 const trackRoles = ["Voix", "Bass", "Guitare", "Batterie", "Kick", "Snare", "Claviers", "Cordes", "Vents", "Cuivres", "Chœurs"];
 const roleFamilies = ["Vents", "Cordes", "Cuivres", "Claviers", "Percussions", "Voix", "Autre"];
@@ -231,6 +233,108 @@ function updateMeasurements() {
     warning.textContent = "Attention : les durées des pistes sont très différentes.";
     warnings.append(warning);
   }
+  updateAdvice();
+}
+
+function updateAdvice() {
+  const view = document.querySelector("#advice-view");
+  const empty = document.querySelector("#analysis-empty");
+  const tab = document.querySelector(".tab.active");
+  if (!view || !tab || tab.dataset.tab !== "analysis") return;
+  const ready = trackRecords.filter((record) =>
+    record.item.isConnected && record.status === "Prêt" && record.frequencyShares &&
+    record.role && (record.role.value !== "" && (record.role.value !== "other" || record.customName.value.trim())));
+  view.replaceChildren();
+  empty.classList.toggle("hidden", ready.length >= 2);
+  view.classList.toggle("hidden", ready.length < 2);
+  if (ready.length < 2) {
+    document.querySelector("#empty-title").textContent = "Conseils de masquage";
+    document.querySelector("#empty-copy").textContent =
+      "Décodez au moins deux pistes et choisissez leur rôle pour comparer leurs zones de fréquence.";
+    return;
+  }
+
+  const findings = [];
+  for (let firstIndex = 0; firstIndex < ready.length; firstIndex += 1) {
+    for (let secondIndex = firstIndex + 1; secondIndex < ready.length; secondIndex += 1) {
+      const first = ready[firstIndex];
+      const second = ready[secondIndex];
+      const candidates = FREQUENCY_ZONES.map((zone, zoneIndex) => ({
+        zone,
+        firstShare: first.frequencyShares[zoneIndex],
+        secondShare: second.frequencyShares[zoneIndex]
+      })).filter((item) => item.firstShare >= 25 && item.secondShare >= 25)
+        .map((item) => ({
+          ...item,
+          severity: item.firstShare >= 40 && item.secondShare >= 40 ? "forte"
+            : item.firstShare >= 30 && item.secondShare >= 30 ? "moyenne" : "légère",
+          rank: item.firstShare >= 40 && item.secondShare >= 40 ? 3
+            : item.firstShare >= 30 && item.secondShare >= 30 ? 2 : 1,
+          smallerShare: Math.min(item.firstShare, item.secondShare)
+        })).sort((a, b) => b.rank - a.rank || b.smallerShare - a.smallerShare);
+      if (candidates.length) findings.push({ first, second, ...candidates[0] });
+    }
+  }
+  findings.sort((a, b) => b.rank - a.rank || b.smallerShare - a.smallerShare);
+  const heading = document.createElement("h2");
+  heading.className = "advice-heading";
+  heading.textContent = findings.length
+    ? `Masquages possibles · ${findings.length} paire${findings.length > 1 ? "s" : ""}`
+    : "Aucun masquage fréquentiel détecté";
+  view.append(heading);
+  if (!findings.length) {
+    const note = document.createElement("p");
+    note.className = "advice-empty";
+    note.textContent = "Aucune paire ne dépasse le seuil de 25 % d’énergie partagée dans une zone.";
+    view.append(note);
+    return;
+  }
+  const shown = findings.slice(0, 10);
+  const cards = document.createElement("div");
+  cards.className = "advice-cards";
+  for (const finding of shown) {
+    const key = `${finding.first.id}|${finding.second.id}|${finding.zone.name}`;
+    const state = adviceStates.get(key) || "";
+    const card = document.createElement("article");
+    card.className = `advice-card${state ? ` ${state}` : ""}`;
+    const title = document.createElement("h3");
+    title.textContent = `${trackRole(finding.first)} + ${trackRole(finding.second)} · ${finding.zone.name}`;
+    const severity = document.createElement("span");
+    severity.className = `severity severity-${finding.severity}`;
+    severity.textContent = `Masquage ${finding.severity}`;
+    const proof = document.createElement("p");
+    proof.className = "advice-proof";
+    proof.textContent = `${trackRole(finding.first)} : ${finding.firstShare.toFixed(1)} % · RMS ${finding.first.metrics.rms}  /  ${trackRole(finding.second)} : ${finding.secondShare.toFixed(1)} % · RMS ${finding.second.metrics.rms}`;
+    const effect = document.createElement("p");
+    effect.textContent = "Ces pistes peuvent se concurrencer dans cette zone, ce qui risque de rendre le mix moins lisible.";
+    const suggestion = document.createElement("p");
+    suggestion.className = "advice-suggestion";
+    suggestion.textContent = `Suggestion : dans votre logiciel de mixage, essayez d’alléger légèrement ${trackRole(finding.first)} ou ${trackRole(finding.second)} dans la zone ${finding.zone.name}, puis réécoutez.`;
+    const actions = document.createElement("div");
+    actions.className = "advice-actions";
+    for (const [value, label] of [["to-fix", "À corriger"], ["ignored", "Ignorer"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `button advice-state${state === value ? " selected" : ""}`;
+      button.textContent = label;
+      button.setAttribute("aria-pressed", String(state === value));
+      button.addEventListener("click", () => {
+        if (adviceStates.get(key) === value) adviceStates.delete(key);
+        else adviceStates.set(key, value);
+        updateAdvice();
+      });
+      actions.append(button);
+    }
+    card.append(title, severity, proof, effect, suggestion, actions);
+    cards.append(card);
+  }
+  view.append(cards);
+  if (findings.length > shown.length) {
+    const rest = document.createElement("p");
+    rest.className = "advice-rest";
+    rest.textContent = `Et ${findings.length - shown.length} autre${findings.length - shown.length > 1 ? "s" : ""} paire${findings.length - shown.length > 1 ? "s" : ""} non affichée${findings.length - shown.length > 1 ? "s" : ""}.`;
+    view.append(rest);
+  }
 }
 
 function decodeTrack(record) {
@@ -285,7 +389,7 @@ function addCustomRoleSuggestion(name) {
 function createTrackRow(file) {
   const item = document.createElement("li");
   item.className = "track-item";
-  const record = { file, item, status: "En attente", error: "", metrics: null };
+  const record = { id: nextTrackId++, file, item, status: "En attente", error: "", metrics: null };
   trackRecords.push(record);
 
   const fileInfo = document.createElement("div");
@@ -439,11 +543,13 @@ document.querySelectorAll(".tab").forEach((tab) => {
     const measurementsView = document.querySelector(".measurements-view");
     const isMeasurements = tab.dataset.tab === "tracks";
     measurementsView.classList.toggle("hidden", !isMeasurements);
-    document.querySelector(".empty-state").classList.toggle("hidden", isMeasurements);
+    document.querySelector("#advice-view").classList.add("hidden");
+    document.querySelector(".empty-state").classList.toggle("hidden", isMeasurements || tab.dataset.tab === "analysis");
     if (!isMeasurements) {
       const [title, copy] = tabContent[tab.dataset.tab];
       document.querySelector("#empty-title").textContent = title;
       document.querySelector("#empty-copy").innerHTML = copy;
+      if (tab.dataset.tab === "analysis") updateAdvice();
     } else {
       updateMeasurements();
     }

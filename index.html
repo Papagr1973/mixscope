@@ -48,12 +48,13 @@
         <button class="tab" role="tab" aria-selected="false" data-tab="tracks">Mesures par piste</button>
       </div>
       <div class="analysis-content">
-        <div class="empty-state">
+        <div class="empty-state" id="analysis-empty">
           <div class="wave-illustration" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
           <h2 id="empty-title">Votre espace d’analyse</h2>
           <p id="empty-copy">Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio.</p>
           <span class="not-analyzed"><span class="status-dot"></span> En attente de pistes</span>
         </div>
+        <section class="advice-view hidden" id="advice-view" aria-live="polite"></section>
         <section class="measurements-view hidden" aria-live="polite">
           <div class="measurement-warnings" id="measurement-warnings"></div>
           <div class="measurement-table-wrap">
