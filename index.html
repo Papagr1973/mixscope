@@ -31,8 +31,9 @@
         <span class="drop-title">Glissez vos pistes WAV ici,<br>ou cliquez pour les choisir</span>
         <span class="drop-hint">Fichiers audio WAV · plusieurs pistes acceptées</span>
       </label>
-      <div class="list-heading"><span>FICHIER</span><span>DURÉE</span></div>
+      <div class="list-heading"><span>FICHIER · TAILLE</span><span>RÔLE</span></div>
       <ul class="track-list" id="track-list"><li class="empty-track">Vos pistes apparaîtront ici.</li></ul>
+      <datalist id="custom-role-suggestions"></datalist>
       <div class="panel-foot"><span class="status-dot"></span> Aucune analyse effectuée</div>
     </aside>
 
@@ -77,20 +78,21 @@
         <div class="panel-heading"><div><span class="eyebrow">GUIDE FRÉQUENTIEL</span><h2>Zones de fréquence</h2></div></div>
         <div class="frequency-list">
           <div><span class="freq-dot sub"></span><span>Sub</span><small>20–60 Hz</small></div>
-          <div><span class="freq-dot bass"></span><span>Bass</span><small>60–250 Hz</small></div>
-          <div><span class="freq-dot lowmid"></span><span>Low-Mid</span><small>250–500 Hz</small></div>
-          <div><span class="freq-dot mid"></span><span>Mid</span><small>500 Hz–2 kHz</small></div>
-          <div><span class="freq-dot presence"></span><span>Presence</span><small>2–6 kHz</small></div>
-          <div><span class="freq-dot brilliance"></span><span>Brilliance</span><small>6–12 kHz</small></div>
-          <div><span class="freq-dot air"></span><span>Air</span><small>12–20 kHz</small></div>
+          <div><span class="freq-dot bass"></span><span>Bass</span><small>60–120 Hz</small></div>
+          <div><span class="freq-dot lowmid"></span><span>Low-Mid</span><small>120–300 Hz</small></div>
+          <div><span class="freq-dot mid"></span><span>Mid</span><small>300 Hz–2 kHz</small></div>
+          <div><span class="freq-dot presence"></span><span>Presence</span><small>2–5 kHz</small></div>
+          <div><span class="freq-dot brilliance"></span><span>Brilliance</span><small>5–10 kHz</small></div>
+          <div><span class="freq-dot air"></span><span>Air</span><small>10 kHz et plus</small></div>
         </div>
       </section>
       <section class="side-section corrected-section">
         <div class="panel-heading"><div><span class="eyebrow">A / B</span><h2>Version corrigée</h2></div><span class="compare-tag">OPTIONNEL</span></div>
         <label class="dropzone corrected-drop" id="corrected-drop">
-          <input id="corrected-input" type="file" accept=".wav,audio/wav">
+          <input id="corrected-input" type="file" accept=".wav,audio/wav" multiple>
           <span class="small-upload-icon">↑</span><span id="corrected-label">Glissez votre version corrigée ici,<br>ou cliquez pour la choisir</span>
         </label>
+        <ul id="corrected-list" class="corrected-list" aria-live="polite"></ul>
         <p class="helper">Comparez une autre version sans remplacer vos pistes.</p>
       </section>
     </aside>
