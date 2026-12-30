@@ -4,6 +4,8 @@ const trackCount = document.querySelector("#track-count");
 const trackDrop = document.querySelector("#track-drop");
 const customRoleSuggestions = document.querySelector("#custom-role-suggestions");
 const customRoleNames = new Set();
+const trackRecords = [];
+let decodeQueue = Promise.resolve();
 const trackRoles = ["Voix", "Bass", "Guitare", "Batterie", "Kick", "Snare", "Claviers", "Cordes", "Vents", "Cuivres", "Chœurs"];
 const roleFamilies = ["Vents", "Cordes", "Cuivres", "Claviers", "Percussions", "Voix", "Autre"];
 
@@ -28,6 +30,120 @@ function updateTrackCount() {
   }
 }
 
+function displayDb(value) {
+  return value === 0 ? "−∞ dBFS" : `${(20 * Math.log10(value)).toFixed(2)} dBFS`;
+}
+
+function calculateMeasurements(buffer) {
+  let peak = 0;
+  let sumSquares = 0;
+  let sampleCount = 0;
+  let silentSamples = 0;
+  let clippedSamples = 0;
+  const silenceThreshold = 10 ** (-60 / 20);
+  for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+    const samples = buffer.getChannelData(channel);
+    for (let i = 0; i < samples.length; i += 1) {
+      const magnitude = Math.abs(samples[i]);
+      if (magnitude > peak) peak = magnitude;
+      sumSquares += samples[i] * samples[i];
+      if (magnitude < silenceThreshold) silentSamples += 1;
+      if (magnitude >= 0.999) clippedSamples += 1;
+      sampleCount += 1;
+    }
+  }
+  const rms = sampleCount ? Math.sqrt(sumSquares / sampleCount) : 0;
+  return {
+    duration: buffer.duration,
+    sampleRate: buffer.sampleRate,
+    channels: buffer.numberOfChannels,
+    peak: displayDb(peak),
+    rms: displayDb(rms),
+    crest: rms === 0 ? "—" : `${(20 * Math.log10(peak / rms)).toFixed(2)} dB`,
+    silence: sampleCount ? `${(100 * silentSamples / sampleCount).toFixed(2)} %` : "—",
+    clipped: clippedSamples
+  };
+}
+
+function trackRole(record) {
+  if (record.role.value === "other") {
+    const name = record.customName.value.trim();
+    const family = record.family.value;
+    return name ? `${name}${family ? ` (${family})` : ""}` : "Autre";
+  }
+  return record.role.value || "—";
+}
+
+function updateMeasurements() {
+  const body = document.querySelector("#measurement-rows");
+  const warnings = document.querySelector("#measurement-warnings");
+  body.replaceChildren();
+  for (const record of trackRecords) {
+    if (!record.item.isConnected) continue;
+    record.statusLabel.textContent = record.error || record.status;
+    const row = document.createElement("tr");
+    const values = [record.file.name, trackRole(record), record.metrics ? `${record.metrics.duration.toFixed(2)} s` : "—",
+      record.metrics ? `${record.metrics.sampleRate} Hz` : "—", record.metrics ? record.metrics.channels : "—",
+      record.metrics ? record.metrics.peak : "—", record.metrics ? record.metrics.rms : "—",
+      record.metrics ? record.metrics.crest : "—", record.metrics ? record.metrics.silence : "—",
+      record.metrics ? record.metrics.clipped : "—"];
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
+    const status = document.createElement("td");
+    status.className = `measurement-status${record.error ? " error" : ""}`;
+    status.textContent = record.error || record.status;
+    row.append(status);
+    body.append(row);
+  }
+
+  warnings.replaceChildren();
+  const measured = trackRecords.filter((record) => record.item.isConnected && record.metrics);
+  if (new Set(measured.map((record) => record.metrics.sampleRate)).size > 1) {
+    const warning = document.createElement("div");
+    warning.textContent = "Attention : les pistes n’ont pas toutes la même fréquence d’échantillonnage.";
+    warnings.append(warning);
+  }
+  const durations = measured.map((record) => record.metrics.duration).filter((duration) => duration > 0);
+  if (durations.length > 1 && Math.max(...durations) / Math.min(...durations) > 1.1) {
+    const warning = document.createElement("div");
+    warning.textContent = "Attention : les durées des pistes sont très différentes.";
+    warnings.append(warning);
+  }
+}
+
+function decodeTrack(record) {
+  record.status = "Décodage…";
+  updateMeasurements();
+  decodeQueue = decodeQueue.then(async () => {
+    if (!record.item.isConnected) return;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) throw new Error("Web Audio n’est pas disponible dans ce navigateur.");
+      const context = new AudioContextClass();
+      try {
+        const audioData = await record.file.arrayBuffer();
+        const buffer = await context.decodeAudioData(audioData);
+        record.metrics = calculateMeasurements(buffer);
+        record.status = "Prêt";
+      } finally {
+        await context.close();
+      }
+    } catch (error) {
+      record.error = `Erreur de décodage : ${error.message === "Web Audio n’est pas disponible dans ce navigateur."
+        ? error.message
+        : "fichier WAV illisible ou non pris en charge."}`;
+    }
+    updateMeasurements();
+  });
+  decodeQueue = decodeQueue.catch((error) => {
+    record.error = "Erreur de décodage : échec inattendu.";
+    updateMeasurements();
+  });
+}
+
 function addSelectOptions(select, values) {
   for (const value of values) {
     const option = document.createElement("option");
@@ -49,6 +165,8 @@ function addCustomRoleSuggestion(name) {
 function createTrackRow(file) {
   const item = document.createElement("li");
   item.className = "track-item";
+  const record = { file, item, status: "En attente", error: "", metrics: null };
+  trackRecords.push(record);
 
   const fileInfo = document.createElement("div");
   fileInfo.className = "track-file";
@@ -58,7 +176,11 @@ function createTrackRow(file) {
   const size = document.createElement("span");
   size.className = "track-size";
   size.textContent = formatBytes(file.size);
-  fileInfo.append(name, size);
+  const statusLabel = document.createElement("span");
+  statusLabel.className = "track-size";
+  statusLabel.textContent = record.status;
+  fileInfo.append(name, size, statusLabel);
+  record.statusLabel = statusLabel;
 
   const controls = document.createElement("div");
   controls.className = "track-role-controls";
@@ -92,7 +214,15 @@ function createTrackRow(file) {
   family.append(familyPlaceholder);
   addSelectOptions(family, roleFamilies);
   custom.append(customName, family);
-  role.addEventListener("change", () => custom.classList.toggle("hidden", role.value !== "other"));
+  role.addEventListener("change", () => {
+    custom.classList.toggle("hidden", role.value !== "other");
+    updateMeasurements();
+  });
+  customName.addEventListener("input", updateMeasurements);
+  family.addEventListener("change", updateMeasurements);
+  record.role = role;
+  record.customName = customName;
+  record.family = family;
 
   const remove = document.createElement("button");
   remove.className = "remove-track";
@@ -102,10 +232,12 @@ function createTrackRow(file) {
   remove.addEventListener("click", () => {
     item.remove();
     updateTrackCount();
+    updateMeasurements();
   });
 
   controls.append(role, custom);
   item.append(fileInfo, controls, remove);
+  decodeTrack(record);
   return item;
 }
 
@@ -174,8 +306,7 @@ correctedDrop.addEventListener("drop", (event) => addCorrectedFiles(event.dataTr
 
 const tabContent = {
   analysis: ["Votre espace d’analyse", "Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio."],
-  comparison: ["Comparaison des versions", "Ajoutez une version corrigée pour préparer une comparaison.<br>Aucune mesure audio n’est calculée dans cette version."],
-  tracks: ["Mesures par piste", "Les mesures seront disponibles dans une version ultérieure.<br>Aucune analyse audio n’est effectuée pour le moment."]
+  comparison: ["Comparaison des versions", "Ajoutez une version corrigée pour préparer une comparaison.<br>Aucune mesure audio n’est calculée dans cette version."]
 };
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -185,9 +316,17 @@ document.querySelectorAll(".tab").forEach((tab) => {
       item.classList.toggle("active", active);
       item.setAttribute("aria-selected", String(active));
     });
-    const [title, copy] = tabContent[tab.dataset.tab];
-    document.querySelector("#empty-title").textContent = title;
-    document.querySelector("#empty-copy").innerHTML = copy;
+    const measurementsView = document.querySelector(".measurements-view");
+    const isMeasurements = tab.dataset.tab === "tracks";
+    measurementsView.classList.toggle("hidden", !isMeasurements);
+    document.querySelector(".empty-state").classList.toggle("hidden", isMeasurements);
+    if (!isMeasurements) {
+      const [title, copy] = tabContent[tab.dataset.tab];
+      document.querySelector("#empty-title").textContent = title;
+      document.querySelector("#empty-copy").innerHTML = copy;
+    } else {
+      updateMeasurements();
+    }
   });
 });
 

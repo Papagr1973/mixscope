@@ -54,6 +54,15 @@
           <p id="empty-copy">Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio.</p>
           <span class="not-analyzed"><span class="status-dot"></span> En attente de pistes</span>
         </div>
+        <section class="measurements-view hidden" aria-live="polite">
+          <div class="measurement-warnings" id="measurement-warnings"></div>
+          <div class="measurement-table-wrap">
+            <table class="measurement-table">
+              <thead><tr><th>Fichier</th><th>Rôle</th><th>Durée</th><th>Fréquence</th><th>Canaux</th><th>Peak</th><th>RMS</th><th>Crest</th><th>Silence</th><th>Clippés</th><th>État</th></tr></thead>
+              <tbody id="measurement-rows"></tbody>
+            </table>
+          </div>
+        </section>
       </div>
       <div class="timeline-section">
         <div class="section-title"><div><span class="eyebrow">STRUCTURE DU MORCEAU</span><h2>Repères de section</h2></div><label class="duration-label">DURÉE TOTALE<input id="duration" type="text" placeholder="00:00" inputmode="numeric" aria-label="Durée totale manuelle"></label></div>
@@ -97,6 +106,6 @@
       </section>
     </aside>
   </main>
-  <footer><span>MixScope <span class="footer-version">V0</span></span><span>Vos fichiers restent inchangés · Aucune analyse audio disponible pour le moment</span><span>ASSISTANT DE MIXAGE</span></footer>
+  <footer><span>MixScope <span class="footer-version">V0</span></span><span>Vos fichiers restent inchangés · Mesures calculées localement</span><span>ASSISTANT DE MIXAGE</span></footer>
 </body>
 </html>
