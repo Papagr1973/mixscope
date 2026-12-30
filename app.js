@@ -8,6 +8,16 @@ const trackRecords = [];
 let decodeQueue = Promise.resolve();
 const trackRoles = ["Voix", "Bass", "Guitare", "Batterie", "Kick", "Snare", "Claviers", "Cordes", "Vents", "Cuivres", "Chœurs"];
 const roleFamilies = ["Vents", "Cordes", "Cuivres", "Claviers", "Percussions", "Voix", "Autre"];
+const FFT_SIZE = 4096;
+const FREQUENCY_ZONES = [
+  { name: "Sub", min: 20, max: 60, className: "sub" },
+  { name: "Bass", min: 60, max: 120, className: "bass" },
+  { name: "Low-Mid", min: 120, max: 300, className: "lowmid" },
+  { name: "Mid", min: 300, max: 2000, className: "mid" },
+  { name: "Presence", min: 2000, max: 5000, className: "presence" },
+  { name: "Brilliance", min: 5000, max: 10000, className: "brilliance" },
+  { name: "Air", min: 10000, max: Infinity, className: "air" }
+];
 
 function isWav(file) {
   return file.name.toLowerCase().endsWith(".wav") || file.type === "audio/wav";
@@ -65,6 +75,83 @@ function calculateMeasurements(buffer) {
   };
 }
 
+function fft(real, imaginary) {
+  const size = real.length;
+  for (let i = 1, j = 0; i < size; i += 1) {
+    let bit = size >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      [real[i], real[j]] = [real[j], real[i]];
+      [imaginary[i], imaginary[j]] = [imaginary[j], imaginary[i]];
+    }
+  }
+  for (let length = 2; length <= size; length <<= 1) {
+    const angle = -2 * Math.PI / length;
+    const stepReal = Math.cos(angle);
+    const stepImaginary = Math.sin(angle);
+    for (let start = 0; start < size; start += length) {
+      let twiddleReal = 1;
+      let twiddleImaginary = 0;
+      for (let offset = 0; offset < length / 2; offset += 1) {
+        const even = start + offset;
+        const odd = even + length / 2;
+        const oddReal = real[odd] * twiddleReal - imaginary[odd] * twiddleImaginary;
+        const oddImaginary = real[odd] * twiddleImaginary + imaginary[odd] * twiddleReal;
+        real[odd] = real[even] - oddReal;
+        imaginary[odd] = imaginary[even] - oddImaginary;
+        real[even] += oddReal;
+        imaginary[even] += oddImaginary;
+        const nextReal = twiddleReal * stepReal - twiddleImaginary * stepImaginary;
+        twiddleImaginary = twiddleReal * stepImaginary + twiddleImaginary * stepReal;
+        twiddleReal = nextReal;
+      }
+    }
+  }
+}
+
+async function calculateFrequencyShares(buffer) {
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+  const frameCount = Math.max(0, Math.floor((buffer.length - FFT_SIZE) / (FFT_SIZE / 2)) + 1);
+  const binEnergies = new Float64Array(FFT_SIZE / 2 + 1);
+  const real = new Float64Array(FFT_SIZE);
+  const imaginary = new Float64Array(FFT_SIZE);
+  const hann = Float64Array.from({ length: FFT_SIZE }, (_, index) =>
+    0.5 * (1 - Math.cos(2 * Math.PI * index / (FFT_SIZE - 1))));
+  let analyzedFrames = 0;
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    const offset = frame * FFT_SIZE / 2;
+    let silent = true;
+    for (let index = 0; index < FFT_SIZE; index += 1) {
+      let sample = 0;
+      for (const channel of channels) sample += channel[offset + index];
+      sample /= channels.length;
+      if (sample !== 0) silent = false;
+      real[index] = sample * hann[index];
+      imaginary[index] = 0;
+    }
+    if (!silent) {
+      fft(real, imaginary);
+      for (let bin = 0; bin < binEnergies.length; bin += 1) {
+        binEnergies[bin] += real[bin] * real[bin] + imaginary[bin] * imaginary[bin];
+      }
+      analyzedFrames += 1;
+    }
+    if ((frame + 1) % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  const zoneEnergies = FREQUENCY_ZONES.map((zone) => {
+    let energy = 0;
+    for (let bin = 0; bin < binEnergies.length; bin += 1) {
+      const frequency = bin * buffer.sampleRate / FFT_SIZE;
+      if (frequency >= zone.min && frequency < zone.max) energy += binEnergies[bin];
+    }
+    return energy;
+  });
+  const totalEnergy = zoneEnergies.reduce((total, energy) => total + energy, 0);
+  if (!analyzedFrames || totalEnergy === 0) return FREQUENCY_ZONES.map(() => 0);
+  return zoneEnergies.map((energy) => energy / totalEnergy * 100);
+}
+
 function trackRole(record) {
   if (record.role.value === "other") {
     const name = record.customName.value.trim();
@@ -76,6 +163,7 @@ function trackRole(record) {
 
 function updateMeasurements() {
   const body = document.querySelector("#measurement-rows");
+  const zones = document.querySelector("#frequency-measurements");
   const warnings = document.querySelector("#measurement-warnings");
   body.replaceChildren();
   for (const record of trackRecords) {
@@ -97,6 +185,37 @@ function updateMeasurements() {
     status.textContent = record.error || record.status;
     row.append(status);
     body.append(row);
+  }
+
+  zones.replaceChildren();
+  for (const record of trackRecords) {
+    if (!record.item.isConnected) continue;
+    const group = document.createElement("section");
+    group.className = "frequency-track";
+    const heading = document.createElement("h3");
+    heading.textContent = `${record.file.name} · ${trackRole(record)}`;
+    group.append(heading);
+    for (const [index, zone] of FREQUENCY_ZONES.entries()) {
+      const share = record.frequencyShares ? record.frequencyShares[index] : null;
+      const row = document.createElement("div");
+      row.className = "frequency-measurement";
+      const label = document.createElement("span");
+      label.className = `freq-dot ${zone.className}`;
+      const name = document.createElement("span");
+      name.textContent = zone.name;
+      const track = document.createElement("div");
+      track.className = "frequency-bar-track";
+      const bar = document.createElement("div");
+      bar.className = `frequency-bar ${zone.className}`;
+      bar.style.width = `${share === null ? 0 : share}%`;
+      track.append(bar);
+      const value = document.createElement("span");
+      value.className = "frequency-share";
+      value.textContent = share === null ? "—" : `${share.toFixed(1)} %`;
+      row.append(label, name, track, value);
+      group.append(row);
+    }
+    zones.append(group);
   }
 
   warnings.replaceChildren();
@@ -127,6 +246,7 @@ function decodeTrack(record) {
         const audioData = await record.file.arrayBuffer();
         const buffer = await context.decodeAudioData(audioData);
         record.metrics = calculateMeasurements(buffer);
+        record.frequencyShares = await calculateFrequencyShares(buffer);
         record.status = "Prêt";
       } finally {
         await context.close();
