@@ -709,23 +709,41 @@ function startNewProject() {
   setProjectNotice("Nouveau projet vide.");
 }
 
-document.querySelector("#save-project").addEventListener("click", () => {
+document.querySelector("#save-project").addEventListener("click", async () => {
   try {
     const json = JSON.stringify(currentProjectData(), null, 2);
+    const safeName = document.querySelector('[aria-label="Nom du projet"]').value
+      .trim().replace(/[<>:"/\\|?*]+/g, "-") || "mixscope";
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        const handle = await window.showSaveFilePicker({
+          suggestedName: `${safeName}.json`,
+          types: [{ description: "Projet MixScope", accept: { "application/json": [".json"] } }]
+        });
+        const writable = await handle.createWritable();
+        await writable.write(json);
+        await writable.close();
+        setProjectNotice("Projet enregistré à l’emplacement choisi. Aucune donnée audio n’est incluse.");
+      } catch (error) {
+        if (error.name !== "AbortError") {
+          setProjectNotice(`L’enregistrement du projet a échoué : ${error.message || "erreur inconnue."}`, true);
+        }
+      }
+      return;
+    }
+
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    const safeName = document.querySelector('[aria-label="Nom du projet"]').value
-      .trim().replace(/[<>:"/\\|?*]+/g, "-") || "mixscope";
     link.href = url;
     link.download = `${safeName}.json`;
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setProjectNotice("Projet téléchargé au format JSON. Aucune donnée audio n’est incluse.");
+    setProjectNotice("Votre navigateur ne permet pas de choisir l'emplacement : le fichier du projet a été téléchargé dans votre dossier de téléchargements.");
   } catch (error) {
-    setProjectNotice("Le téléchargement du projet a échoué.", true);
+    setProjectNotice(`La sauvegarde du projet a échoué : ${error.message || "erreur inconnue."}`, true);
   }
 });
 
