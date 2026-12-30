@@ -35,6 +35,62 @@ const ZONE_STARTING_POINTS = {
   Brilliance: { center: "7 kHz" },
   Air: { highShelf: true }
 };
+const STYLE_PROFILES = {
+  Rock: {
+    priorityRoles: ["Batterie", "Guitare", "Voix"],
+    target: "Voix intégrée au groupe, soutenue par la batterie et les guitares.",
+    statements: [
+      "Gardez la voix lisible sans la détacher de l’ensemble.",
+      "Laissez la batterie et les guitares porter l’énergie du morceau.",
+      "Une certaine densité dans les bas-médiums peut participer à la couleur."
+    ]
+  },
+  Pop: {
+    priorityRoles: ["Voix", "Kick", "Bass"],
+    target: "Paroles claires, grave propre et dynamique maîtrisée.",
+    statements: [
+      "Placez la voix au premier plan tout en gardant les paroles naturelles.",
+      "Gardez le kick et la basse distincts pour préserver un grave propre.",
+      "Visez une dynamique régulière sans effacer les attaques."
+    ]
+  },
+  Rap: {
+    priorityRoles: ["Voix", "Kick", "Bass"],
+    target: "Voix, kick et basse au premier plan ; Sub/Bass dominant et centre resserré.",
+    statements: [
+      "Gardez les paroles nettes et présentes.",
+      "Donnez au Sub/Bass l’assise du morceau sans brouiller le kick.",
+      "Conservez un centre solide pour la voix, le kick et le grave."
+    ]
+  },
+  Folk: {
+    priorityRoles: ["Voix", "Guitare", "Cordes"],
+    target: "Voix et instruments acoustiques devant, avec une dynamique large.",
+    statements: [
+      "Laissez la voix et les instruments acoustiques respirer ensemble.",
+      "Préservez les nuances et les écarts naturels de niveau.",
+      "Une chaleur modérée dans les bas-médiums peut convenir."
+    ]
+  },
+  Métal: {
+    priorityRoles: ["Guitare", "Batterie", "Bass"],
+    target: "Guitares et batterie devant, avec des bas-médiums étroitement contrôlés.",
+    statements: [
+      "Contrôlez fortement la zone Low-Mid pour limiter l’accumulation.",
+      "Préservez les attaques de guitare et de batterie dans la densité.",
+      "Gardez la basse lisible sans épaissir davantage les bas-médiums."
+    ]
+  },
+  Électronique: {
+    priorityRoles: ["Kick", "Bass", "Claviers"],
+    target: "Kick et basse portent le groove ; Sub centré et éléments stéréo larges.",
+    statements: [
+      "Gardez le Sub propre et centré.",
+      "Élargissez les éléments stéréo sans brouiller le centre du grave.",
+      "Faites primer la relation kick-basse pour préserver le groove."
+    ]
+  }
+};
 
 function isWav(file) {
   return file.name.toLowerCase().endsWith(".wav") || file.type === "audio/wav";
@@ -176,6 +232,42 @@ function trackRole(record) {
     return name ? `${name}${family ? ` (${family})` : ""}` : "Autre";
   }
   return record.role.value || "—";
+}
+
+function updateStylePriorities() {
+  const profile = STYLE_PROFILES[document.querySelector("#style").value];
+  document.querySelector("#priority-target").textContent = profile.target;
+  const roles = document.querySelector("#priority-roles");
+  roles.replaceChildren();
+  for (const role of profile.priorityRoles) {
+    const item = document.createElement("li");
+    item.textContent = role;
+    roles.append(item);
+  }
+  const statements = document.querySelector("#priority-statements");
+  statements.replaceChildren();
+  for (const statement of profile.statements) {
+    const item = document.createElement("li");
+    item.textContent = statement;
+    statements.append(item);
+  }
+}
+
+function rolePriority(record) {
+  const priorities = STYLE_PROFILES[document.querySelector("#style").value].priorityRoles;
+  const role = trackRole(record);
+  const index = priorities.findIndex((priority) => role === priority || role.endsWith(` (${priority})`));
+  return index < 0 ? priorities.length : index;
+}
+
+function rolePairPriority(finding) {
+  return [rolePriority(finding.first), rolePriority(finding.second)].sort((a, b) => a - b);
+}
+
+function compareFindingPriority(first, second) {
+  const firstPair = rolePairPriority(first);
+  const secondPair = rolePairPriority(second);
+  return firstPair[0] - secondPair[0] || firstPair[1] - secondPair[1];
 }
 
 function adviceKey(first, second, zoneName) {
@@ -420,7 +512,9 @@ function updateAdvice() {
     return;
   }
   const findings = getMaskingFindings(trackRecords);
-  findings.sort((a, b) => b.rank - a.rank || b.smallerShare - a.smallerShare);
+  findings.sort((a, b) => b.rank - a.rank ||
+    compareFindingPriority(a, b) ||
+    b.smallerShare - a.smallerShare);
   const heading = document.createElement("h2");
   heading.className = "advice-heading";
   heading.textContent = findings.length
@@ -670,6 +764,7 @@ function applyProjectData(data) {
   document.querySelector('[aria-label="Nom du projet"]').value = data.projectName;
   document.querySelector('[aria-label="Version analysée"]').value = data.analyzedVersion;
   document.querySelector("#style").value = data.style;
+  updateStylePriorities();
   document.querySelector("#duration").value = data.duration;
   document.querySelector("#marker-list").replaceChildren();
   for (const savedMarker of data.markers) {
@@ -776,7 +871,13 @@ document.querySelector("#new-project").addEventListener("click", startNewProject
 for (const selector of ['[aria-label="Nom du projet"]', '[aria-label="Version analysée"]', "#duration"]) {
   document.querySelector(selector).addEventListener("input", saveLocalProject);
 }
-document.querySelector("#style").addEventListener("change", saveLocalProject);
+document.querySelector("#style").addEventListener("change", () => {
+  updateStylePriorities();
+  updateAdvice();
+  updateComparison();
+  saveLocalProject();
+});
+updateStylePriorities();
 
 try {
   const savedProject = localStorage.getItem(LOCAL_PROJECT_KEY);
