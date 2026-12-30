@@ -370,27 +370,14 @@ function updateMeasurements() {
     warnings.append(warning);
   }
   updateAdvice();
+  updateComparison();
   saveLocalProject();
 }
 
-function updateAdvice() {
-  const view = document.querySelector("#advice-view");
-  const empty = document.querySelector("#analysis-empty");
-  const tab = document.querySelector(".tab.active");
-  if (!view || !tab || tab.dataset.tab !== "analysis") return;
-  const ready = trackRecords.filter((record) =>
+function getMaskingFindings(records) {
+  const ready = records.filter((record) =>
     record.item.isConnected && record.metrics && record.frequencyShares &&
     record.role && (record.role.value !== "" && (record.role.value !== "other" || record.customName.value.trim())));
-  view.replaceChildren();
-  empty.classList.toggle("hidden", ready.length >= 2);
-  view.classList.toggle("hidden", ready.length < 2);
-  if (ready.length < 2) {
-    document.querySelector("#empty-title").textContent = "Conseils de masquage";
-    document.querySelector("#empty-copy").textContent =
-      "Décodez au moins deux pistes et choisissez leur rôle pour comparer leurs zones de fréquence.";
-    return;
-  }
-
   const findings = [];
   for (let firstIndex = 0; firstIndex < ready.length; firstIndex += 1) {
     for (let secondIndex = firstIndex + 1; secondIndex < ready.length; secondIndex += 1) {
@@ -412,6 +399,27 @@ function updateAdvice() {
       if (candidates.length) findings.push({ first, second, ...candidates[0] });
     }
   }
+  return findings;
+}
+
+function updateAdvice() {
+  const view = document.querySelector("#advice-view");
+  const empty = document.querySelector("#analysis-empty");
+  const tab = document.querySelector(".tab.active");
+  if (!view || !tab || tab.dataset.tab !== "analysis") return;
+  const readyCount = trackRecords.filter((record) =>
+    record.item.isConnected && record.metrics && record.frequencyShares &&
+    record.role && record.role.value && (record.role.value !== "other" || record.customName.value.trim())).length;
+  view.replaceChildren();
+  empty.classList.toggle("hidden", readyCount >= 2);
+  view.classList.toggle("hidden", readyCount < 2);
+  if (readyCount < 2) {
+    document.querySelector("#empty-title").textContent = "Conseils de masquage";
+    document.querySelector("#empty-copy").textContent =
+      "Décodez au moins deux pistes et choisissez leur rôle pour comparer leurs zones de fréquence.";
+    return;
+  }
+  const findings = getMaskingFindings(trackRecords);
   findings.sort((a, b) => b.rank - a.rank || b.smallerShare - a.smallerShare);
   const heading = document.createElement("h2");
   heading.className = "advice-heading";
@@ -479,24 +487,35 @@ function updateAdvice() {
   }
 }
 
+async function measureAudioFile(file) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) throw new Error("Web Audio n’est pas disponible dans ce navigateur.");
+  const context = new AudioContextClass();
+  try {
+    const audioData = await file.arrayBuffer();
+    const sourceSampleRate = wavSampleRate(audioData);
+    const buffer = await context.decodeAudioData(audioData);
+    return {
+      metrics: calculateMeasurements(buffer),
+      frequencyShares: await calculateFrequencyShares(buffer),
+      sourceSampleRate
+    };
+  } finally {
+    await context.close();
+  }
+}
+
 function decodeTrack(record) {
   record.status = "Décodage…";
   updateMeasurements();
   decodeQueue = decodeQueue.then(async () => {
     if (!record.item.isConnected) return;
     try {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) throw new Error("Web Audio n’est pas disponible dans ce navigateur.");
-      const context = new AudioContextClass();
-      try {
-        const audioData = await record.file.arrayBuffer();
-        const buffer = await context.decodeAudioData(audioData);
-        record.metrics = calculateMeasurements(buffer);
-        record.frequencyShares = await calculateFrequencyShares(buffer);
-        record.status = "Prêt";
-      } finally {
-        await context.close();
-      }
+      const measurements = await measureAudioFile(record.file);
+      record.metrics = measurements.metrics;
+      record.frequencyShares = measurements.frequencyShares;
+      record.sourceSampleRate = measurements.sourceSampleRate;
+      record.status = "Prêt";
     } catch (error) {
       record.error = `Erreur de décodage : ${error.message === "Web Audio n’est pas disponible dans ce navigateur."
         ? error.message
@@ -800,18 +819,313 @@ trackDrop.addEventListener("drop", (event) => addTracks(event.dataTransfer.files
 
 const correctedDrop = document.querySelector("#corrected-drop");
 const correctedInput = document.querySelector("#corrected-input");
+const correctedRecords = [];
+let correctedDecodeQueue = Promise.resolve();
 
 function addCorrectedFiles(files) {
   const wavFiles = Array.from(files).filter(isWav);
   const correctedList = document.querySelector("#corrected-list");
   for (const file of wavFiles) {
     const item = document.createElement("li");
+    const fileInfo = document.createElement("div");
+    fileInfo.className = "corrected-file";
     const name = document.createElement("span");
     name.textContent = file.name;
-    const size = document.createElement("span");
-    size.textContent = formatBytes(file.size);
-    item.append(name, size);
+    const detail = document.createElement("span");
+    const role = document.createElement("select");
+    role.className = "track-role corrected-role";
+    role.setAttribute("aria-label", `Rôle de la version corrigée ${file.name}`);
+    const record = {
+      file, item, name, detail, role, status: "En attente", error: "",
+      metrics: null, frequencyShares: null
+    };
+    role.addEventListener("change", updateComparison);
+    const remove = document.createElement("button");
+    remove.className = "remove-track";
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Supprimer la version corrigée ${file.name}`);
+    remove.addEventListener("click", () => {
+      item.remove();
+      updateComparison();
+    });
+    fileInfo.append(name, detail);
+    item.append(fileInfo, role, remove);
     correctedList.append(item);
+    correctedRecords.push(record);
+    updateCorrectedRoleOptions(record);
+    decodeCorrectedTrack(record);
+  }
+  updateComparison();
+}
+
+function updateCorrectedRoleOptions(record) {
+  const originals = trackRecords.filter((track) => track.item.isConnected);
+  const selectedRole = record.role.value;
+  const sameName = originals.filter((track) =>
+    track.file.name.toLocaleLowerCase() === record.file.name.toLocaleLowerCase());
+  const inheritedRole = sameName.length === 1 ? trackRole(sameName[0]) : "";
+  const roles = [...new Set(originals.map(trackRole).filter((role) => role && role !== "—" && role !== "Autre"))];
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "Rôle…";
+  record.role.replaceChildren(placeholder);
+  for (const roleName of roles) {
+    const option = document.createElement("option");
+    option.value = roleName;
+    option.textContent = roleName;
+    record.role.append(option);
+  }
+  record.role.value = inheritedRole || (roles.includes(selectedRole) ? selectedRole : "");
+  record.detail.textContent = `${formatBytes(record.file.size)} · ${record.error || record.status}`;
+}
+
+function decodeCorrectedTrack(record) {
+  record.status = "Décodage…";
+  updateCorrectedRoleOptions(record);
+  correctedDecodeQueue = correctedDecodeQueue.then(async () => {
+    if (!record.item.isConnected) return;
+    try {
+      const measurements = await measureAudioFile(record.file);
+      record.metrics = measurements.metrics;
+      record.frequencyShares = measurements.frequencyShares;
+      record.sourceSampleRate = measurements.sourceSampleRate;
+      record.status = "Prêt";
+    } catch (error) {
+      record.error = `Erreur de décodage : ${error.message === "Web Audio n’est pas disponible dans ce navigateur."
+        ? error.message
+        : "fichier WAV illisible ou non pris en charge."}`;
+      record.status = "Erreur";
+    }
+    updateCorrectedRoleOptions(record);
+    updateComparison();
+  });
+  correctedDecodeQueue = correctedDecodeQueue.catch((error) => {
+    record.error = "Erreur de décodage : échec inattendu.";
+    record.status = "Erreur";
+    updateCorrectedRoleOptions(record);
+    updateComparison();
+  });
+}
+
+function matchCorrectedRecords(originals, corrected) {
+  const matches = new Map();
+  const usedOriginals = new Set();
+  const byName = (record) => record.file.name.toLocaleLowerCase();
+  for (const record of corrected) {
+    const candidates = originals.filter((original) => byName(original) === byName(record));
+    if (candidates.length === 1 && !usedOriginals.has(candidates[0])) {
+      matches.set(record, candidates[0]);
+      usedOriginals.add(candidates[0]);
+    }
+  }
+  const unmatched = [];
+  const pending = corrected.filter((record) => !matches.has(record));
+  for (const record of pending) {
+    const roleName = record.role.value;
+    if (!roleName) {
+      unmatched.push({ record, reason: "choisissez un rôle pour tenter une correspondance" });
+      continue;
+    }
+    const roleOriginals = originals.filter((original) =>
+      !usedOriginals.has(original) && trackRole(original) === roleName);
+    const roleCorrected = pending.filter((candidate) => candidate.role.value === roleName);
+    if (roleOriginals.length === 1 && roleCorrected.length === 1) {
+      matches.set(record, roleOriginals[0]);
+      usedOriginals.add(roleOriginals[0]);
+    } else {
+      unmatched.push({
+        record,
+        reason: roleOriginals.length > 1 || roleCorrected.length > 1
+          ? "rôle ambigu, correspondance non déterminée"
+          : "aucune piste originale correspondante"
+      });
+    }
+  }
+  return {
+    matches,
+    unmatched,
+    missing: originals.filter((original) => !usedOriginals.has(original))
+  };
+}
+
+function compareFindingStatus(before, after) {
+  if (!before) return "Nouveau";
+  if (!after) return "Réglé";
+  if (after.rank < before.rank) return "Amélioré";
+  if (after.rank > before.rank) return "Empiré";
+  const difference = after.smallerShare - before.smallerShare;
+  if (difference <= -5) return "Amélioré";
+  if (difference >= 5) return "Empiré";
+  return "Inchangé";
+}
+
+function comparisonFindingMap(findings) {
+  const result = new Map();
+  for (const finding of findings) {
+    const key = adviceKey(finding.first, finding.second, finding.zone.name);
+    const existing = result.get(key);
+    if (!existing || finding.rank > existing.rank ||
+        (finding.rank === existing.rank && finding.smallerShare > existing.smallerShare)) {
+      result.set(key, finding);
+    }
+  }
+  return result;
+}
+
+function describeFindingSide(finding) {
+  if (!finding) return "Aucun constat";
+  return [
+    { record: finding.first, share: finding.firstShare },
+    { record: finding.second, share: finding.secondShare }
+  ].sort((a, b) => trackRole(a.record).localeCompare(trackRole(b.record), "fr"))
+    .map(({ record, share }) => `${trackRole(record)} : ${share.toFixed(1)} % · RMS ${record.metrics.rms}`)
+    .join(" / ");
+}
+
+function wavSampleRate(audioData) {
+  if (audioData.byteLength < 12) return null;
+  const view = new DataView(audioData);
+  const fourCC = (offset) => String.fromCharCode(
+    view.getUint8(offset), view.getUint8(offset + 1), view.getUint8(offset + 2), view.getUint8(offset + 3));
+  if (fourCC(0) !== "RIFF" || fourCC(8) !== "WAVE") return null;
+  for (let offset = 12; offset + 8 <= view.byteLength;) {
+    const chunkSize = view.getUint32(offset + 4, true);
+    const payload = offset + 8;
+    if (chunkSize > view.byteLength - payload) return null;
+    if (fourCC(offset) === "fmt " && chunkSize >= 16) return view.getUint32(payload + 4, true);
+    offset = payload + chunkSize + (chunkSize % 2);
+  }
+  return null;
+}
+
+function updateComparison() {
+  const view = document.querySelector("#comparison-view");
+  const tab = document.querySelector(".tab.active");
+  if (!view || !tab || tab.dataset.tab !== "comparison") return;
+  view.replaceChildren();
+  for (const record of correctedRecords) {
+    if (record.item.isConnected) updateCorrectedRoleOptions(record);
+  }
+  const heading = document.createElement("h2");
+  heading.className = "advice-heading";
+  heading.textContent = "Comparaison des versions";
+  view.append(heading);
+  const originals = trackRecords.filter((record) => record.item.isConnected);
+  const corrected = correctedRecords.filter((record) => record.item.isConnected);
+  if (!originals.length || !corrected.length) {
+    const empty = document.createElement("p");
+    empty.className = "comparison-empty";
+    empty.textContent = !originals.length
+      ? "Ajoutez d’abord des pistes originales pour comparer les versions."
+      : "Ajoutez une version corrigée pour afficher la comparaison.";
+    view.append(empty);
+    return;
+  }
+
+  const pairing = matchCorrectedRecords(originals, corrected.filter((record) => record.status !== "Erreur"));
+  const readyMatches = [...pairing.matches].filter(([correctedTrack, originalTrack]) =>
+    correctedTrack.metrics && correctedTrack.frequencyShares && originalTrack.metrics && originalTrack.frequencyShares);
+  const warnings = [];
+  if (readyMatches.some(([fixed, original]) => {
+    if (Number.isFinite(fixed.sourceSampleRate) && Number.isFinite(original.sourceSampleRate)) {
+      return fixed.sourceSampleRate !== original.sourceSampleRate;
+    }
+    return fixed.metrics.sampleRate !== original.metrics.sampleRate;
+  })) {
+    warnings.push("Attention : la fréquence d’échantillonnage diffère entre les versions.");
+  }
+  if (readyMatches.some(([fixed, original]) => fixed.metrics.duration !== original.metrics.duration)) {
+    warnings.push("Attention : la durée diffère entre les versions.");
+  }
+  if (warnings.length) {
+    const warningGroup = document.createElement("div");
+    warningGroup.className = "comparison-warnings";
+    for (const text of warnings) {
+      const warning = document.createElement("p");
+      warning.textContent = text;
+      warningGroup.append(warning);
+    }
+    view.append(warningGroup);
+  }
+
+  const matchedCorrected = new Set(pairing.matches.keys());
+  const matchedOriginals = new Set(pairing.matches.values());
+  const originalFindings = comparisonFindingMap(getMaskingFindings(originals).filter((finding) =>
+    matchedOriginals.has(finding.first) && matchedOriginals.has(finding.second)));
+  const correctedFindings = comparisonFindingMap(getMaskingFindings(corrected).filter((finding) =>
+    matchedCorrected.has(finding.first) && matchedCorrected.has(finding.second)));
+  const keys = [...new Set([...originalFindings.keys(), ...correctedFindings.keys()])];
+  if (keys.length) {
+    const cards = document.createElement("div");
+    cards.className = "comparison-cards";
+    for (const key of keys) {
+      const before = originalFindings.get(key);
+      const after = correctedFindings.get(key);
+      const finding = after || before;
+      const status = compareFindingStatus(before, after);
+      const card = document.createElement("article");
+      card.className = `comparison-card comparison-${status.toLocaleLowerCase()}`;
+      const title = document.createElement("h3");
+      title.textContent = `${JSON.parse(key)[0].join(" + ")} · ${finding.zone.name}`;
+      const state = document.createElement("span");
+      state.className = "comparison-state";
+      state.textContent = status;
+      const proof = document.createElement("p");
+      proof.className = "advice-proof";
+      proof.textContent = `Avant : ${describeFindingSide(before)} · Après : ${describeFindingSide(after)}`;
+      card.append(title, state, proof);
+      cards.append(card);
+    }
+    view.append(cards);
+  } else {
+    const empty = document.createElement("p");
+    empty.className = "comparison-empty";
+    empty.textContent = "Aucun masquage fréquentiel détecté dans les versions mesurées.";
+    view.append(empty);
+  }
+
+  if (!readyMatches.length) {
+    const note = document.createElement("p");
+    note.className = "comparison-note";
+    note.textContent = "Aucune paire correspondante ne dispose encore de mesures dans les deux versions.";
+    view.append(note);
+  }
+  const pending = corrected.filter((record) => record.status === "Décodage…" || record.status === "En attente");
+  if (pending.length) {
+    const message = document.createElement("p");
+    message.className = "comparison-note";
+    message.textContent = `${pending.length} piste${pending.length > 1 ? "s sont" : " est"} en cours de décodage.`;
+    view.append(message);
+  }
+  const unmatched = pairing.unmatched.filter((entry) => entry.record.status === "Prêt");
+  if (unmatched.length) {
+    const section = document.createElement("section");
+    section.className = "comparison-unmatched";
+    const title = document.createElement("h3");
+    title.textContent = "Pistes corrigées sans correspondance";
+    const list = document.createElement("ul");
+    for (const entry of unmatched) {
+      const item = document.createElement("li");
+      item.textContent = `${entry.record.file.name} : ${entry.reason}.`;
+      list.append(item);
+    }
+    section.append(title, list);
+    view.append(section);
+  }
+  if (pairing.missing.length) {
+    const section = document.createElement("section");
+    section.className = "comparison-unmatched";
+    const title = document.createElement("h3");
+    title.textContent = "Pistes originales manquantes";
+    const list = document.createElement("ul");
+    for (const original of pairing.missing) {
+      const item = document.createElement("li");
+      item.textContent = `${original.file.name} · ${trackRole(original)}`;
+      list.append(item);
+    }
+    section.append(title, list);
+    view.append(section);
   }
 }
 
@@ -835,8 +1149,7 @@ for (const eventName of ["dragleave", "drop"]) {
 correctedDrop.addEventListener("drop", (event) => addCorrectedFiles(event.dataTransfer.files));
 
 const tabContent = {
-  analysis: ["Votre espace d’analyse", "Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio."],
-  comparison: ["Comparaison des versions", "Ajoutez une version corrigée pour préparer une comparaison.<br>Aucune mesure audio n’est calculée dans cette version."]
+  analysis: ["Votre espace d’analyse", "Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio."]
 };
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -848,16 +1161,21 @@ document.querySelectorAll(".tab").forEach((tab) => {
     });
     const measurementsView = document.querySelector(".measurements-view");
     const isMeasurements = tab.dataset.tab === "tracks";
+    const isComparison = tab.dataset.tab === "comparison";
     measurementsView.classList.toggle("hidden", !isMeasurements);
     document.querySelector("#advice-view").classList.add("hidden");
-    document.querySelector(".empty-state").classList.toggle("hidden", isMeasurements || tab.dataset.tab === "analysis");
-    if (!isMeasurements) {
+    document.querySelector("#comparison-view").classList.toggle("hidden", !isComparison);
+    document.querySelector(".empty-state").classList.toggle("hidden",
+      isMeasurements || tab.dataset.tab === "analysis" || isComparison);
+    if (isMeasurements) {
+      updateMeasurements();
+    } else if (isComparison) {
+      updateComparison();
+    } else {
       const [title, copy] = tabContent[tab.dataset.tab];
       document.querySelector("#empty-title").textContent = title;
       document.querySelector("#empty-copy").innerHTML = copy;
-      if (tab.dataset.tab === "analysis") updateAdvice();
-    } else {
-      updateMeasurements();
+      updateAdvice();
     }
   });
 });
