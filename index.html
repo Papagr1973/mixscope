@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111318">
+  <title>MixScope — Assistant de mixage</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="MixScope, accueil"><span class="brand-mark">M</span><span>MixScope<small>ASSISTANT DE MIXAGE</small></span></a>
+    <div class="project-fields">
+      <label>PROJET<input type="text" value="Nouveau projet" aria-label="Nom du projet"></label>
+      <label>VERSION ANALYSÉE<input type="text" value="Mix 01" aria-label="Version analysée"></label>
+    </div>
+    <nav class="header-actions" aria-label="Actions du projet">
+      <button class="button subtle" type="button">Ouvrir un projet</button>
+      <button class="button subtle" type="button">Sauvegarder le projet</button>
+      <button class="button primary" type="button">Exporter le rapport</button>
+    </nav>
+  </header>
+
+  <main class="workspace">
+    <aside class="panel tracks-panel">
+      <div class="panel-heading"><div><span class="eyebrow">SESSION</span><h2>Pistes du mix</h2></div><span id="track-count" class="count">0 PISTE</span></div>
+      <label class="dropzone track-drop" id="track-drop">
+        <input id="track-input" type="file" accept=".wav,audio/wav" multiple>
+        <span class="upload-icon">↑</span>
+        <span class="drop-title">Glissez vos pistes WAV ici,<br>ou cliquez pour les choisir</span>
+        <span class="drop-hint">Fichiers audio WAV · plusieurs pistes acceptées</span>
+      </label>
+      <div class="list-heading"><span>FICHIER</span><span>DURÉE</span></div>
+      <ul class="track-list" id="track-list"><li class="empty-track">Vos pistes apparaîtront ici.</li></ul>
+      <div class="panel-foot"><span class="status-dot"></span> Aucune analyse effectuée</div>
+    </aside>
+
+    <section class="panel analysis-panel">
+      <div class="analysis-top">
+        <div><span class="eyebrow">ESPACE DE TRAVAIL</span><h1>Analyse du mix</h1></div>
+        <span class="beta-chip">APERÇU · V0</span>
+      </div>
+      <div class="tabs" role="tablist" aria-label="Vues d’analyse">
+        <button class="tab active" role="tab" aria-selected="true" data-tab="analysis">Analyse</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="comparison">Comparaison</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="tracks">Mesures par piste</button>
+      </div>
+      <div class="analysis-content">
+        <div class="empty-state">
+          <div class="wave-illustration" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          <h2 id="empty-title">Votre espace d’analyse</h2>
+          <p id="empty-copy">Ajoutez vos pistes pour préparer votre session.<br>MixScope ne modifie jamais vos fichiers audio.</p>
+          <span class="not-analyzed"><span class="status-dot"></span> En attente de pistes</span>
+        </div>
+      </div>
+      <div class="timeline-section">
+        <div class="section-title"><div><span class="eyebrow">STRUCTURE DU MORCEAU</span><h2>Repères de section</h2></div><label class="duration-label">DURÉE TOTALE<input id="duration" type="text" placeholder="00:00" inputmode="numeric" aria-label="Durée totale manuelle"></label></div>
+        <div class="timeline-empty"><span class="timeline-line"></span><span>Ajoutez des repères pour organiser votre morceau</span></div>
+        <div class="marker-controls"><label>Nom du repère<input id="marker-name" type="text" placeholder="ex. Intro"></label><label>Position<input id="marker-time" type="text" placeholder="00:00" inputmode="numeric"></label><button id="add-marker" class="button subtle add-marker" type="button">＋ Ajouter un repère</button></div>
+        <ul id="marker-list" class="marker-list" aria-live="polite"></ul>
+      </div>
+    </section>
+
+    <aside class="panel guidance-panel">
+      <section class="side-section">
+        <div class="panel-heading"><div><span class="eyebrow">CONTEXTE MUSICAL</span><h2>Style de référence</h2></div><span class="sparkle">✳</span></div>
+        <label class="select-wrap"><span class="visually-hidden">Style de référence</span><select id="style"><option>Rock</option><option>Pop</option><option>Rap</option><option>Folk</option><option>Métal</option><option>Électronique</option></select><span class="select-arrow">⌄</span></label>
+        <p class="helper">Le style aide à contextualiser les conseils de mixage.</p>
+      </section>
+      <section class="side-section priorities">
+        <div class="panel-heading"><div><span class="eyebrow">VOTRE DIRECTION</span><h2>Priorités de mixage</h2></div><span class="lock-icon">◇</span></div>
+        <div class="priority-empty"><span class="priority-symbol">◎</span><p>Vos priorités apparaîtront ici lorsque des pistes seront ajoutées.</p></div>
+        <p class="helper">MixScope explique ses suggestions. Vous gardez le contrôle de chaque décision.</p>
+      </section>
+      <section class="side-section frequency-section">
+        <div class="panel-heading"><div><span class="eyebrow">GUIDE FRÉQUENTIEL</span><h2>Zones de fréquence</h2></div></div>
+        <div class="frequency-list">
+          <div><span class="freq-dot sub"></span><span>Sub</span><small>20–60 Hz</small></div>
+          <div><span class="freq-dot bass"></span><span>Bass</span><small>60–250 Hz</small></div>
+          <div><span class="freq-dot lowmid"></span><span>Low-Mid</span><small>250–500 Hz</small></div>
+          <div><span class="freq-dot mid"></span><span>Mid</span><small>500 Hz–2 kHz</small></div>
+          <div><span class="freq-dot presence"></span><span>Presence</span><small>2–6 kHz</small></div>
+          <div><span class="freq-dot brilliance"></span><span>Brilliance</span><small>6–12 kHz</small></div>
+          <div><span class="freq-dot air"></span><span>Air</span><small>12–20 kHz</small></div>
+        </div>
+      </section>
+      <section class="side-section corrected-section">
+        <div class="panel-heading"><div><span class="eyebrow">A / B</span><h2>Version corrigée</h2></div><span class="compare-tag">OPTIONNEL</span></div>
+        <label class="dropzone corrected-drop" id="corrected-drop">
+          <input id="corrected-input" type="file" accept=".wav,audio/wav">
+          <span class="small-upload-icon">↑</span><span id="corrected-label">Glissez votre version corrigée ici,<br>ou cliquez pour la choisir</span>
+        </label>
+        <p class="helper">Comparez une autre version sans remplacer vos pistes.</p>
+      </section>
+    </aside>
+  </main>
+  <footer><span>MixScope <span class="footer-version">V0</span></span><span>Vos fichiers restent inchangés · Aucune analyse audio disponible pour le moment</span><span>ASSISTANT DE MIXAGE</span></footer>
+</body>
+</html>
