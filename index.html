@@ -16,11 +16,14 @@
       <label>VERSION ANALYSÉE<input type="text" value="Mix 01" aria-label="Version analysée"></label>
     </div>
     <nav class="header-actions" aria-label="Actions du projet">
-      <button class="button subtle" type="button">Ouvrir un projet</button>
-      <button class="button subtle" type="button">Sauvegarder le projet</button>
+      <button id="open-project" class="button subtle" type="button">Ouvrir un projet</button>
+      <button id="save-project" class="button subtle" type="button">Sauvegarder le projet</button>
+      <button id="new-project" class="button subtle" type="button">Nouveau projet</button>
       <button class="button primary" type="button">Exporter le rapport</button>
     </nav>
+    <input id="project-input" type="file" accept=".json,application/json" hidden>
   </header>
+  <p id="project-notice" class="project-notice hidden" role="status" aria-live="polite"></p>
 
   <main class="workspace">
     <aside class="panel tracks-panel">

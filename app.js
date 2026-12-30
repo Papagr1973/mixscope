@@ -1,4 +1,6 @@
 const trackInput = document.querySelector("#track-input");
+const projectInput = document.querySelector("#project-input");
+const projectNotice = document.querySelector("#project-notice");
 const trackList = document.querySelector("#track-list");
 const trackCount = document.querySelector("#track-count");
 const trackDrop = document.querySelector("#track-drop");
@@ -7,6 +9,8 @@ const customRoleNames = new Set();
 const trackRecords = [];
 const adviceStates = new Map();
 let nextTrackId = 0;
+let projectReady = false;
+const LOCAL_PROJECT_KEY = "mixscope.project.v1";
 let decodeQueue = Promise.resolve();
 const trackRoles = ["Voix", "Bass", "Guitare", "Batterie", "Kick", "Snare", "Claviers", "Cordes", "Vents", "Cuivres", "Chœurs"];
 const roleFamilies = ["Vents", "Cordes", "Cuivres", "Claviers", "Percussions", "Voix", "Autre"];
@@ -163,6 +167,127 @@ function trackRole(record) {
   return record.role.value || "—";
 }
 
+function adviceKey(first, second, zoneName) {
+  const pair = [trackRole(first), trackRole(second)].sort((a, b) => a.localeCompare(b, "fr"));
+  return JSON.stringify([pair, zoneName]);
+}
+
+function currentProjectData() {
+  const tracks = trackRecords.filter((record) => record.item.isConnected).map((record) => {
+    let role;
+    if (record.role.value === "other") {
+      role = { type: "custom", name: record.customName.value.trim(), family: record.family.value };
+    } else if (record.role.value) {
+      role = { type: "standard", name: record.role.value };
+    } else {
+      role = { type: "none" };
+    }
+    return {
+      name: record.file.name,
+      role,
+      metrics: record.metrics,
+      frequencyShares: record.frequencyShares || null
+    };
+  });
+  const adviceStatesByRole = {};
+  for (const [key, state] of adviceStates) adviceStatesByRole[key] = state;
+  return {
+    schemaVersion: 1,
+    projectName: document.querySelector('[aria-label="Nom du projet"]').value,
+    analyzedVersion: document.querySelector('[aria-label="Version analysée"]').value,
+    style: document.querySelector("#style").value,
+    duration: document.querySelector("#duration").value,
+    markers: Array.from(document.querySelector("#marker-list").children, (marker) => ({
+      name: marker.querySelector("span").textContent,
+      time: marker.querySelector("time").textContent
+    })),
+    tracks,
+    adviceStates: adviceStatesByRole
+  };
+}
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validateProjectData(data) {
+  if (!isObject(data) || data.schemaVersion !== 1 ||
+      typeof data.projectName !== "string" || typeof data.analyzedVersion !== "string" ||
+      typeof data.style !== "string" || typeof data.duration !== "string" ||
+      !Array.isArray(data.markers) || !Array.isArray(data.tracks) || !isObject(data.adviceStates)) {
+    throw new Error("Structure de projet invalide.");
+  }
+  if (!Array.from(document.querySelector("#style").options).some((option) => option.value === data.style)) {
+    throw new Error("Style de référence non reconnu.");
+  }
+  for (const marker of data.markers) {
+    if (!isObject(marker) || typeof marker.name !== "string" || typeof marker.time !== "string") {
+      throw new Error("Un repère de section est invalide.");
+    }
+  }
+  for (const track of data.tracks) {
+    if (!isObject(track) || typeof track.name !== "string" || !track.name.trim() || !isObject(track.role)) {
+      throw new Error("Une piste du projet est invalide.");
+    }
+    if (track.role.type === "standard") {
+      if (typeof track.role.name !== "string" || !trackRoles.includes(track.role.name)) {
+        throw new Error("Un rôle de piste standard est invalide.");
+      }
+    } else if (track.role.type === "custom") {
+      if (typeof track.role.name !== "string" || typeof track.role.family !== "string" ||
+          (track.role.family && !roleFamilies.includes(track.role.family))) {
+        throw new Error("Un rôle personnalisé est invalide.");
+      }
+    } else if (track.role.type !== "none") {
+      throw new Error("Un type de rôle est invalide.");
+    }
+    if (track.metrics !== null) {
+      const metrics = track.metrics;
+      if (!isObject(metrics) || !["duration", "sampleRate", "channels", "clipped"].every((key) =>
+        Number.isFinite(metrics[key]) && metrics[key] >= 0) ||
+        !["peak", "rms", "crest", "silence"].every((key) => typeof metrics[key] === "string")) {
+        throw new Error("Les mesures d’une piste sont invalides.");
+      }
+    }
+    if (track.frequencyShares !== null && (!Array.isArray(track.frequencyShares) ||
+        track.frequencyShares.length !== FREQUENCY_ZONES.length ||
+        track.frequencyShares.some((share) => !Number.isFinite(share) || share < 0 || share > 100))) {
+      throw new Error("Les parts de fréquence d’une piste sont invalides.");
+    }
+  }
+  for (const [key, state] of Object.entries(data.adviceStates)) {
+    let keyData;
+    try {
+      keyData = JSON.parse(key);
+    } catch (error) {
+      throw new Error("Une clé d’état de conseil est invalide.");
+    }
+    if (!Array.isArray(keyData) || keyData.length !== 2 ||
+        !Array.isArray(keyData[0]) || keyData[0].length !== 2 ||
+        keyData[0].some((role) => typeof role !== "string" || !role) ||
+        !FREQUENCY_ZONES.some((zone) => zone.name === keyData[1]) ||
+        (state !== "to-fix" && state !== "ignored")) {
+      throw new Error("Un état de conseil est invalide.");
+    }
+  }
+  return data;
+}
+
+function setProjectNotice(message, isError = false) {
+  projectNotice.textContent = message;
+  projectNotice.classList.toggle("hidden", !message);
+  projectNotice.classList.toggle("error", isError);
+}
+
+function saveLocalProject() {
+  if (!projectReady) return;
+  try {
+    localStorage.setItem(LOCAL_PROJECT_KEY, JSON.stringify(currentProjectData()));
+  } catch (error) {
+    setProjectNotice("Enregistrement local impossible. Vérifiez l’espace de stockage du navigateur.", true);
+  }
+}
+
 function updateMeasurements() {
   const body = document.querySelector("#measurement-rows");
   const zones = document.querySelector("#frequency-measurements");
@@ -170,7 +295,7 @@ function updateMeasurements() {
   body.replaceChildren();
   for (const record of trackRecords) {
     if (!record.item.isConnected) continue;
-    record.statusLabel.textContent = record.error || record.status;
+    record.statusLabel.textContent = record.restored ? "Restaurée · sans audio" : record.error || record.status;
     const row = document.createElement("tr");
     const values = [record.file.name, trackRole(record), record.metrics ? `${record.metrics.duration.toFixed(2)} s` : "—",
       record.metrics ? `${record.metrics.sampleRate} Hz` : "—", record.metrics ? record.metrics.channels : "—",
@@ -234,6 +359,7 @@ function updateMeasurements() {
     warnings.append(warning);
   }
   updateAdvice();
+  saveLocalProject();
 }
 
 function updateAdvice() {
@@ -242,7 +368,7 @@ function updateAdvice() {
   const tab = document.querySelector(".tab.active");
   if (!view || !tab || tab.dataset.tab !== "analysis") return;
   const ready = trackRecords.filter((record) =>
-    record.item.isConnected && record.status === "Prêt" && record.frequencyShares &&
+    record.item.isConnected && record.metrics && record.frequencyShares &&
     record.role && (record.role.value !== "" && (record.role.value !== "other" || record.customName.value.trim())));
   view.replaceChildren();
   empty.classList.toggle("hidden", ready.length >= 2);
@@ -293,7 +419,7 @@ function updateAdvice() {
   const cards = document.createElement("div");
   cards.className = "advice-cards";
   for (const finding of shown) {
-    const key = `${finding.first.id}|${finding.second.id}|${finding.zone.name}`;
+    const key = adviceKey(finding.first, finding.second, finding.zone.name);
     const state = adviceStates.get(key) || "";
     const card = document.createElement("article");
     card.className = `advice-card${state ? ` ${state}` : ""}`;
@@ -322,6 +448,7 @@ function updateAdvice() {
         if (adviceStates.get(key) === value) adviceStates.delete(key);
         else adviceStates.set(key, value);
         updateAdvice();
+        saveLocalProject();
       });
       actions.append(button);
     }
@@ -386,10 +513,15 @@ function addCustomRoleSuggestion(name) {
   customRoleSuggestions.append(option);
 }
 
-function createTrackRow(file) {
+function createTrackRow(file, restoredData = null, roleData = null) {
   const item = document.createElement("li");
   item.className = "track-item";
-  const record = { id: nextTrackId++, file, item, status: "En attente", error: "", metrics: null };
+  const record = {
+    id: nextTrackId++, file, item, status: restoredData ? "Restaurée · sans audio" : "En attente",
+    error: "", metrics: restoredData ? restoredData.metrics : null,
+    frequencyShares: restoredData ? restoredData.frequencyShares : null,
+    restored: Boolean(restoredData)
+  };
   trackRecords.push(record);
 
   const fileInfo = document.createElement("div");
@@ -399,7 +531,7 @@ function createTrackRow(file) {
   name.textContent = file.name;
   const size = document.createElement("span");
   size.className = "track-size";
-  size.textContent = formatBytes(file.size);
+  size.textContent = restoredData ? "Audio à relier" : formatBytes(file.size);
   const statusLabel = document.createElement("span");
   statusLabel.className = "track-size";
   statusLabel.textContent = record.status;
@@ -447,6 +579,18 @@ function createTrackRow(file) {
   record.role = role;
   record.customName = customName;
   record.family = family;
+  const savedRole = restoredData ? restoredData.role : roleData;
+  if (savedRole) {
+    if (savedRole.type === "standard") {
+      role.value = savedRole.name;
+    } else if (savedRole.type === "custom") {
+      role.value = "other";
+      customName.value = savedRole.name;
+      family.value = savedRole.family;
+      custom.classList.remove("hidden");
+      addCustomRoleSuggestion(customName.value);
+    }
+  }
 
   const remove = document.createElement("button");
   remove.className = "remove-track";
@@ -461,7 +605,7 @@ function createTrackRow(file) {
 
   controls.append(role, custom);
   item.append(fileInfo, controls, remove);
-  decodeTrack(record);
+  if (!restoredData) decodeTrack(record);
   return item;
 }
 
@@ -469,8 +613,137 @@ function addTracks(files) {
   const wavFiles = Array.from(files).filter(isWav);
   if (!wavFiles.length) return;
   if (trackList.querySelector(".empty-track")) trackList.replaceChildren();
-  for (const file of wavFiles) trackList.append(createTrackRow(file));
+  for (const file of wavFiles) {
+    const restored = trackRecords.find((record) =>
+      record.restored && record.item.isConnected && record.file.name === file.name);
+    const restoredRole = restored ? {
+      type: restored.role.value === "other" ? "custom" : restored.role.value ? "standard" : "none",
+      name: restored.role.value === "other" ? restored.customName.value.trim() : restored.role.value,
+      family: restored.role.value === "other" ? restored.family.value : ""
+    } : null;
+    if (restored) {
+      restored.item.remove();
+      trackRecords.splice(trackRecords.indexOf(restored), 1);
+    }
+    trackList.append(createTrackRow(file, null, restoredRole));
+  }
   updateTrackCount();
+  updateMeasurements();
+}
+
+function applyProjectData(data) {
+  projectReady = false;
+  document.querySelector('[aria-label="Nom du projet"]').value = data.projectName;
+  document.querySelector('[aria-label="Version analysée"]').value = data.analyzedVersion;
+  document.querySelector("#style").value = data.style;
+  document.querySelector("#duration").value = data.duration;
+  document.querySelector("#marker-list").replaceChildren();
+  for (const savedMarker of data.markers) {
+    const marker = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = savedMarker.name;
+    const time = document.createElement("time");
+    time.textContent = savedMarker.time;
+    marker.append(name, time);
+    document.querySelector("#marker-list").append(marker);
+  }
+  for (const record of trackRecords) record.item.remove();
+  trackRecords.length = 0;
+  trackList.replaceChildren();
+  customRoleNames.clear();
+  customRoleSuggestions.replaceChildren();
+  adviceStates.clear();
+  for (const [key, state] of Object.entries(data.adviceStates)) adviceStates.set(key, state);
+  for (const savedTrack of data.tracks) {
+    const item = createTrackRow({ name: savedTrack.name, size: 0 }, savedTrack);
+    trackList.append(item);
+  }
+  updateTrackCount();
+  updateMeasurements();
+  projectReady = true;
+  saveLocalProject();
+  setProjectNotice(data.tracks.length
+    ? "Session restaurée. Les pistes sont des entrées restaurées sans audio ; réajoutez les WAV pour les décoder."
+    : "Session restaurée depuis le projet enregistré.");
+}
+
+function openProjectFile(file) {
+  if (!file) return;
+  file.text().then((text) => {
+    const data = validateProjectData(JSON.parse(text));
+    applyProjectData(data);
+  }).catch((error) => {
+    setProjectNotice(`Impossible d’ouvrir ce projet : ${error instanceof SyntaxError
+      ? "JSON invalide."
+      : error.message || "fichier illisible."}`, true);
+  });
+}
+
+function startNewProject() {
+  if (!window.confirm("Créer un nouveau projet vide ? Les changements non sauvegardés seront perdus.")) return;
+  applyProjectData({
+    schemaVersion: 1,
+    projectName: "Nouveau projet",
+    analyzedVersion: "Mix 01",
+    style: "Rock",
+    duration: "",
+    markers: [],
+    tracks: [],
+    adviceStates: {}
+  });
+  setProjectNotice("Nouveau projet vide.");
+}
+
+document.querySelector("#save-project").addEventListener("click", () => {
+  try {
+    const json = JSON.stringify(currentProjectData(), null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const safeName = document.querySelector('[aria-label="Nom du projet"]').value
+      .trim().replace(/[<>:"/\\|?*]+/g, "-") || "mixscope";
+    link.href = url;
+    link.download = `${safeName}.json`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setProjectNotice("Projet téléchargé au format JSON. Aucune donnée audio n’est incluse.");
+  } catch (error) {
+    setProjectNotice("Le téléchargement du projet a échoué.", true);
+  }
+});
+
+document.querySelector("#open-project").addEventListener("click", () => projectInput.click());
+projectInput.addEventListener("change", () => {
+  openProjectFile(projectInput.files[0]);
+  projectInput.value = "";
+});
+document.querySelector("#new-project").addEventListener("click", startNewProject);
+
+for (const selector of ['[aria-label="Nom du projet"]', '[aria-label="Version analysée"]', "#duration"]) {
+  document.querySelector(selector).addEventListener("input", saveLocalProject);
+}
+document.querySelector("#style").addEventListener("change", saveLocalProject);
+
+try {
+  const savedProject = localStorage.getItem(LOCAL_PROJECT_KEY);
+  if (savedProject) {
+    try {
+      applyProjectData(validateProjectData(JSON.parse(savedProject)));
+    } catch (error) {
+      projectReady = true;
+      setProjectNotice(`La session locale n’a pas pu être restaurée : ${error instanceof SyntaxError
+        ? "JSON invalide."
+        : error.message || "structure invalide."}`, true);
+    }
+  } else {
+    projectReady = true;
+    saveLocalProject();
+  }
+} catch (error) {
+  projectReady = true;
+  setProjectNotice("Le stockage local est indisponible dans ce navigateur.", true);
 }
 
 trackInput.addEventListener("change", () => {
@@ -574,5 +847,6 @@ document.querySelector("#add-marker").addEventListener("click", () => {
   document.querySelector("#marker-list").append(marker);
   nameInput.value = "";
   timeInput.value = "";
+  saveLocalProject();
   nameInput.focus();
 });
